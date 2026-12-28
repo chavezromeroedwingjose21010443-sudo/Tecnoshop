@@ -200,6 +200,7 @@ input{font-family:inherit}
           Usuarios
         </button>
         <button class="sb-item" id="navEbay" onclick="switchSection('ebay');ebInit()">💲 Precios eBay</button>
+        <button class="sb-item" id="navStock" onclick="switchSection('stock');stInit()">📦 En stock Nicaragua</button>
         <button class="sb-item" id="navNotifs" onclick="switchSection('notifs')">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 01-3.46 0"/></svg>
           Notificaciones
@@ -262,8 +263,15 @@ input{font-family:inherit}
             <select id="ebSort"><option value="newlyListed">Más recientes</option><option value="price">Más baratos</option></select>
             <button onclick="ebSearch()">Buscar</button>
           </div>
+          <div class="eb-row"><select id="ebCpu" onchange="ebRender()"><option value="">Procesador: todos</option><option value="i3">i3</option><option value="i5">i5</option><option value="i7">i7</option><option value="i9">i9</option><option value="c3">Core 3</option><option value="c5">Core 5</option><option value="c7">Core 7</option><option value="c9">Core 9</option><option value="u5">Ultra 5</option><option value="u7">Ultra 7</option><option value="u9">Ultra 9</option></select><select id="ebRam" onchange="ebRender()"><option value="">RAM: todos</option><option value="sin">Sin RAM</option><option value="con">Ocultar sin RAM</option></select><select id="ebSsd" onchange="ebRender()"><option value="">SSD: todos</option><option value="sin">Sin SSD</option><option value="con">Ocultar sin SSD</option></select></div>
           <p id="ebInfo"></p>
           <div id="ebList"></div>
+        </div>
+        <div id="sectionStock" style="display:none">
+          <h2>📦 Disponibles inmediatamente en Nicaragua</h2>
+          <div class="eb-row"><input id="stName" placeholder="Equipo"><input id="stDetail" placeholder="CPU, RAM, SSD, estado"><input id="stPrice" type="number" placeholder="Precio $"><input id="stCount" type="number" placeholder="Cantidad"><button onclick="stAdd()">Agregar</button></div>
+          <p id="stInfo"></p>
+          <div id="stItems"></div>
         </div>
         <div id="sectionNotifs" style="display:none">
           <div class="page-title">Actividad reciente</div>
@@ -352,7 +360,7 @@ function toggleSidebar(){
 
 function switchSection(sec){
   curSection=sec;
-  ['orders','offers','users','notifs','ebay'].forEach(s=>{
+  ['orders','offers','users','notifs','ebay','stock'].forEach(s=>{
     $('section'+s.charAt(0).toUpperCase()+s.slice(1)).style.display=s===sec?'block':'none';
     $('nav'+s.charAt(0).toUpperCase()+s.slice(1)).classList.toggle('on',s===sec);
   });
@@ -640,30 +648,91 @@ function ebAdd(){
 }
 function ebDel(i){ebSave(ebSellers.filter((_,n)=>n!==i))}
 
+let ebItems=[],ebTotal=0,ebOld=[],ebRun=0;
+function ebCpuOk(t,c){
+  if(!c)return true;
+  const n=c.slice(1);
+  if(c[0]==='i')return new RegExp('\\bi'+n+'\\b','i').test(t);
+  return new RegExp('\\b'+(c[0]==='c'?'core':'ultra')+'\\s*'+n+'\\b','i').test(t);
+}
+function ebSin(t,parte){
+  const x=parte==='ram'?'ram|memory':'ssd|hdd|storage|hard drive|drive';
+  const otras='ram|memory|ssd|hdd|hd|storage|hard drive|drive|os|battery|charger|adapter';
+  return new RegExp('(\\bno|\\bwithout|\\bw/o|\\b0\\s?gb)\\s*(?:(?:'+otras+')\\b\\s*(?:[/,&+|]|or\\b|and\\b)?\\s*)*(?:'+x+')\\b','i').test(t);
+}
+const ebTot=i=>i.price+(i.shipping||0);
+
+function ebRender(){
+  const cpu=$('ebCpu').value;
+  const pasa=(i,p,v)=>!v||(v==='sin')===ebSin(i.title,p);
+  const list=ebItems.filter(i=>ebCpuOk(i.title,cpu)&&pasa(i,'ram',$('ebRam').value)&&pasa(i,'ssd',$('ebSsd').value));
+  if($('ebSort').value==='price')list.sort((a,b)=>ebTot(a)-ebTot(b));
+  const t=list.map(ebTot).sort((a,b)=>a-b);
+  const med=t.length?(t[Math.floor((t.length-1)/2)]+t[Math.ceil((t.length-1)/2)])/2:0;
+  $('ebInfo').textContent=`Mostrando ${list.length} · Cargados ${ebItems.length} de ${ebTotal} · Precio medio: $${med.toFixed(2)}`;
+  $('ebList').innerHTML=list.map(i=>`<div class="eb-item ${t.length>4&&ebTot(i)<=med*0.8?'eb-good':''}">
+    <img src="${ebEsc(i.image)}" alt="" loading="lazy">
+    <div>${ebOld.length&&!ebOld.includes(i.id)?'🆕 ':''}<a href="${ebEsc(i.url)}" target="_blank" rel="noopener">${ebEsc(i.title)}</a>
+    <div><b>$${i.price.toFixed(2)}</b> · Envío: ${i.shipping===null?'ver en eBay':'$'+i.shipping.toFixed(2)}${i.offer?' · Acepta ofertas':''}</div>
+    <div>${ebEsc(i.seller)} · ${ebEsc(i.condition)}</div></div></div>`).join('');
+}
+
 async function ebSearch(){
+  const run=++ebRun;
   await ebInit();
   if(!ebSellers)return;
-  $('ebInfo').textContent='Buscando…';$('ebList').innerHTML='';
+  ebItems=[];ebTotal=0;$('ebInfo').textContent='Buscando…';$('ebList').innerHTML='';
+  const q=$('ebQ').value.trim()||'laptop';
+  const key='ebSeen:'+q.toLowerCase()+':'+$('ebCond').value;
+  try{ebOld=JSON.parse(localStorage.getItem(key))||[]}catch(e){ebOld=[]}
+  const base={q,sellers:ebSellers.join(','),condition:$('ebCond').value,sort:$('ebSort').value};
   try{
-    const q=$('ebQ').value.trim()||'laptop';
-    const p=new URLSearchParams({q,sellers:ebSellers.join(','),condition:$('ebCond').value,sort:$('ebSort').value});
-    const token=await window._fb.auth.currentUser.getIdToken();
-    const r=await fetch('/api/admin-ebay?'+p,{headers:{Authorization:'Bearer '+token}});
-    const d=await r.json();
-    if(!r.ok)throw new Error(d.error);
-    const total=i=>i.price+(i.shipping||0);
-    const t=d.items.map(total).sort((a,b)=>a-b);
-    const med=t.length?(t[Math.floor((t.length-1)/2)]+t[Math.ceil((t.length-1)/2)])/2:0;
-    const key='ebSeen:'+q.toLowerCase()+':'+$('ebCond').value;
-    let seen=[];try{seen=JSON.parse(localStorage.getItem(key))||[]}catch(e){}
-    $('ebInfo').textContent=`${d.items.length} de ${d.total} resultados · Precio medio: $${med.toFixed(2)} · Verde = 20% o más por debajo`;
-    $('ebList').innerHTML=d.items.map(i=>`<div class="eb-item ${t.length>4&&total(i)<=med*0.8?'eb-good':''}">
-      <img src="${ebEsc(i.image)}" alt="">
-      <div>${seen.length&&!seen.includes(i.id)?'🆕 ':''}<a href="${ebEsc(i.url)}" target="_blank" rel="noopener">${ebEsc(i.title)}</a>
-      <div><b>$${i.price.toFixed(2)}</b> · Envío: ${i.shipping===null?'ver en eBay':'$'+i.shipping.toFixed(2)}${i.offer?' · Acepta ofertas':''}</div>
-      <div>${ebEsc(i.seller)} · ${ebEsc(i.condition)}</div></div></div>`).join('');
-    try{localStorage.setItem(key,JSON.stringify([...new Set([...d.items.map(i=>i.id),...seen])].slice(0,500)))}catch(e){}
-  }catch(e){$('ebInfo').textContent='Error: '+e.message}
+    const ids=new Set();
+    for(let offset=0;offset<3000;offset+=200){
+      const token=await window._fb.auth.currentUser.getIdToken();
+      const r=await fetch('/api/admin-ebay?'+new URLSearchParams({...base,offset}),{headers:{Authorization:'Bearer '+token}});
+      const d=await r.json();
+      if(run!==ebRun)return;
+      if(!r.ok)throw new Error(d.error);
+      ebTotal=d.total;
+      d.items.forEach(i=>{if(!ids.has(i.id)){ids.add(i.id);ebItems.push(i)}});
+      ebRender();
+      if(!d.items.length||offset+200>=d.total)break;
+    }
+    try{localStorage.setItem(key,JSON.stringify([...new Set([...ids,...ebOld])].slice(0,3000)))}catch(e){}
+  }catch(e){if(run===ebRun)$('ebInfo').textContent+=' · Error: '+e.message}
+}
+
+// ── EN STOCK NICARAGUA ──
+let stList=null;
+const stRef=()=>window._fb.doc(window._fb.db,'settings','stock');
+async function stInit(){
+  try{
+    const snap=await window._fb.getDoc(stRef());
+    stList=snap.exists()?snap.data().list:[];
+    stDraw();
+  }catch(e){$('stInfo').textContent='No se pudo leer el stock: '+(e.code||e.message)}
+}
+async function stSave(list){
+  try{await window._fb.setDoc(stRef(),{list});stList=list;stDraw();return true}
+  catch(e){$('stInfo').textContent='No se pudo guardar: '+(e.code||e.message);return false}
+}
+function stDraw(){
+  const u=stList.reduce((n,p)=>n+p.qty,0), v=stList.reduce((n,p)=>n+p.qty*p.price,0);
+  $('stInfo').textContent=`${u} unidades · Valor de venta: $${v.toFixed(2)}`;
+  $('stItems').innerHTML=stList.map((p,i)=>`<div class="eb-item"><div style="flex:1"><b>${ebEsc(p.name)}</b>
+    <div>${ebEsc(p.detail)}</div><div>$${p.price.toFixed(2)} · ${p.qty>0?p.qty+' disponibles':'AGOTADO'}</div></div>
+    <div class="eb-row"><button onclick="stQty(${i},-1)">−</button><button onclick="stQty(${i},1)">+</button><button onclick="stDel(${i},this)">Quitar</button></div></div>`).join('');
+}
+async function stAdd(){
+  const name=$('stName').value.trim(),price=Number($('stPrice').value),qty=parseInt($('stCount').value,10);
+  if(!stList||!name||!(price>0)||!(qty>0)){$('stInfo').textContent='Escribe nombre, precio y cantidad';return}
+  if(await stSave([{name,price,qty,detail:$('stDetail').value.trim()},...stList]))['stName','stPrice','stCount','stDetail'].forEach(id=>$(id).value='');
+}
+function stQty(i,d){stSave(stList.map((p,n)=>n===i?{...p,qty:Math.max(0,p.qty+d)}:p))}
+function stDel(i,b){
+  if(b.textContent!=='¿Seguro?'){b.textContent='¿Seguro?';return}
+  stSave(stList.filter((_,n)=>n!==i));
 }
 </script>
 </body>
