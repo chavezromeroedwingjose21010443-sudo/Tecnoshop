@@ -34,7 +34,7 @@ module.exports = async (req, res) => {
 
     const filters = ['sellers:{' + sellers.join('|') + '}', 'buyingOptions:{FIXED_PRICE|BEST_OFFER}'];
     if (COND[req.query.condition]) filters.push('conditionIds:{' + COND[req.query.condition] + '}');
-    const params = new URLSearchParams({ q: req.query.q || 'laptop', limit: '100', filter: filters.join(',') });
+    const params = new URLSearchParams({ q: req.query.q || 'laptop', limit: '200', offset: String(parseInt(req.query.offset) || 0), filter: filters.join(',') });
     if (['newlyListed', 'price'].includes(req.query.sort)) params.set('sort', req.query.sort);
 
     const r = await fetch('https://api.ebay.com/buy/browse/v1/item_summary/search?' + params,
