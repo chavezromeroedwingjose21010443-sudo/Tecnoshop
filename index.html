@@ -980,28 +980,10 @@ async function doForgot(){
   const btn=document.querySelector('#scForgot .abtn');
   if(btn){btn.disabled=true;btn.textContent='Enviando...'}
   try{
-    const res=await fetch('/api/reset-password',{
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({email})
-    });
-    const data=await res.json();
-    if(data.success&&data.link){
-      // Enviar el correo con diseño TecnoShop usando el link seguro que generó Firebase
-      try{
-        await emailjs.send('service_7zfn94m','template_jyx5ytk',{
-          email_title:'Recupera tu contraseña - TecnoShop',
-          to_email:email,
-          reset_link:data.link
-        });
-      }catch(mailErr){
-        console.error('EmailJS falló al enviar recuperación:',mailErr);
-      }
-    }
-    // Mensaje neutro siempre (no revela si el correo existe o no, por seguridad)
+    await window._fb.sendPasswordResetEmail(window._fb.auth,email);
     so('fOk','✅ Si el correo está registrado, recibirás un enlace de recuperación en unos minutos.');
   }catch(err){
-    se('fErr','Error al procesar la solicitud. Intenta de nuevo.');
+    se('fErr','No se pudo enviar: '+(err.code||err.message));
   }
   if(btn){btn.disabled=false;btn.textContent='Recuperar contraseña'}
 }
