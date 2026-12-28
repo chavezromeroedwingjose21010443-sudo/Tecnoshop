@@ -269,7 +269,8 @@ input{font-family:inherit}
         </div>
         <div id="sectionStock" style="display:none">
           <h2>📦 Disponibles inmediatamente en Nicaragua</h2>
-          <div class="eb-row"><input id="stName" placeholder="Equipo"><input id="stDetail" placeholder="CPU, RAM, SSD, estado"><input id="stPrice" type="number" placeholder="Precio $"><input id="stCount" type="number" placeholder="Cantidad"><button onclick="stAdd()">Agregar</button></div>
+          <div class="eb-row"><select id="stCat"><option>Laptop</option><option>Repuesto</option><option>PC de escritorio</option><option>Monitor</option><option>Accesorio</option></select><select id="stCond"><option>Nuevo</option><option>Usado</option><option>Para repuesto</option></select><input id="stPhoto" type="file" accept="image/*" multiple title="Hasta 5 fotos"><input id="stName" placeholder="Título" maxlength="150" style="flex:1 1 100%"><textarea id="stDetail" placeholder="Descripción: procesador, RAM, SSD, detalles del equipo" rows="4" maxlength="3000" style="flex:1 1 100%;padding:9px;font-family:inherit"></textarea><input id="stPrice" type="number" placeholder="Precio $"><input id="stCount" type="number" placeholder="Cantidad"><button onclick="stAdd()">Agregar</button></div>
+          <div class="eb-row"><select id="stFCat" onchange="stDraw()"><option value="">Todas las categorías</option><option>Laptop</option><option>Repuesto</option><option>PC de escritorio</option><option>Monitor</option><option>Accesorio</option></select><select id="stFCond" onchange="stDraw()"><option value="">Todos los estados</option><option>Nuevo</option><option>Usado</option><option>Para repuesto</option></select></div>
           <p id="stInfo"></p>
           <div id="stItems"></div>
         </div>
@@ -618,6 +619,9 @@ function renderNotifsFeed(){
 .eb-row button{padding:9px 14px;border:0;border-radius:var(--r8);background:var(--blue);color:#fff}
 .eb-item{display:flex;gap:12px;background:#fff;padding:10px;border-radius:var(--r12);margin-bottom:8px}
 .eb-item img{width:80px;height:80px;object-fit:contain}
+.eb-item img.st-main{width:160px;height:160px}
+.st-thumbs{display:flex;gap:4px;flex-wrap:wrap;max-width:160px}
+.eb-item .st-thumbs img{width:28px;height:28px;cursor:pointer}
 .eb-good{border:2px solid var(--green)}
 </style>
 <script>
@@ -703,36 +707,85 @@ async function ebSearch(){
   }catch(e){if(run===ebRun)$('ebInfo').textContent+=' · Error: '+e.message}
 }
 
-// ── EN STOCK NICARAGUA ──
+// ── EN STOCK NICARAGUA ── (un documento por producto, con su foto)
 let stList=null;
-const stRef=()=>window._fb.doc(window._fb.db,'settings','stock');
+const stDoc=id=>window._fb.doc(window._fb.db,'settings',id);
+const stErr=e=>{$('stInfo').textContent='Error: '+(e.code||e.message)};
+const stNewId=()=>'stock_'+Date.now()+'_'+Math.random().toString(36).slice(2,7);
+
 async function stInit(){
   try{
-    const snap=await window._fb.getDoc(stRef());
-    stList=snap.exists()?snap.data().list:[];
+    // pasar los productos guardados con la versión anterior
+    const old=await window._fb.getDoc(stDoc('stock'));
+    if(old.exists()){
+      for(const [n,p] of (old.data().list||[]).entries())await window._fb.setDoc(stDoc('stock_old_'+n),p);
+      await window._fb.deleteDoc(stDoc('stock'));
+    }
+    const snap=await window._fb.getDocs(window._fb.collection(window._fb.db,'settings'));
+    stList=[];
+    snap.forEach(d=>{if(d.id.startsWith('stock_'))stList.push({...d.data(),id:d.id})});
     stDraw();
-  }catch(e){$('stInfo').textContent='No se pudo leer el stock: '+(e.code||e.message)}
+  }catch(e){stErr(e)}
 }
-async function stSave(list){
-  try{await window._fb.setDoc(stRef(),{list});stList=list;stDraw();return true}
-  catch(e){$('stInfo').textContent='No se pudo guardar: '+(e.code||e.message);return false}
+// reduce la foto para que quepa en Firestore
+async function stPhotoData(file){
+  const img=await createImageBitmap(file);
+  const k=Math.min(1,900/Math.max(img.width,img.height));
+  const c=document.createElement('canvas');
+  c.width=img.width*k;c.height=img.height*k;
+  const x=c.getContext('2d');
+  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  x.drawImage(img,0,0,c.width,c.height);
+  let q=0.8,data=c.toDataURL('image/jpeg',q);
+  while(data.length>170000&&q>0.2)data=c.toDataURL('image/jpeg',q-=0.1);
+  if(data.length>190000)throw new Error('Foto demasiado pesada');
+  return data;
+}
+async function stPhotos(files){
+  if(files.length>5)throw new Error('Máximo 5 fotos por equipo');
+  const out=[];
+  for(const f of files)out.push(await stPhotoData(f));
+  return out;
+}
+async function stPut(p){
+  const {id,...data}=p;
+  try{
+    await window._fb.setDoc(stDoc(id),data);
+    const n=stList.findIndex(x=>x.id===id);
+    if(n<0)stList.unshift(p);else stList[n]=p;
+    stDraw();return true;
+  }catch(e){stErr(e);return false}
 }
 function stDraw(){
-  const u=stList.reduce((n,p)=>n+p.qty,0), v=stList.reduce((n,p)=>n+p.qty*p.price,0);
+  if(!stList)return;
+  const list=stList.filter(p=>(!$('stFCat').value||p.cat===$('stFCat').value)&&(!$('stFCond').value||p.cond===$('stFCond').value));
+  const u=list.reduce((n,p)=>n+p.qty,0), v=list.reduce((n,p)=>n+p.qty*p.price,0);
   $('stInfo').textContent=`${u} unidades · Valor de venta: $${v.toFixed(2)}`;
-  $('stItems').innerHTML=stList.map((p,i)=>`<div class="eb-item"><div style="flex:1"><b>${ebEsc(p.name)}</b>
-    <div>${ebEsc(p.detail)}</div><div>$${p.price.toFixed(2)} · ${p.qty>0?p.qty+' disponibles':'AGOTADO'}</div></div>
-    <div class="eb-row"><button onclick="stQty(${i},-1)">−</button><button onclick="stQty(${i},1)">+</button><button onclick="stDel(${i},this)">Quitar</button></div></div>`).join('');
+  $('stItems').innerHTML=list.map(p=>`<div class="eb-item"><div>${(()=>{const f=p.photos||(p.photo?[p.photo]:[]);return f.length?`<img class="st-main" src="${ebEsc(f[0])}" alt=""><div class="st-thumbs">${f.map(x=>`<img src="${ebEsc(x)}" alt="" onclick="this.parentNode.previousElementSibling.src=this.src">`).join('')}</div>`:''})()}</div><div style="flex:1;min-width:0"><b>${ebEsc(p.name)}</b>
+    <div>${ebEsc(p.cat||'Sin categoría')} · ${ebEsc(p.cond||'Sin estado')}</div>
+    <div style="white-space:pre-line">${ebEsc(p.detail)}</div><div>$${p.price.toFixed(2)} · ${p.qty>0?p.qty+' disponibles':'AGOTADO'}</div></div>
+    <div class="eb-row"><button onclick="stQty('${p.id}',-1)">−</button><button onclick="stQty('${p.id}',1)">+</button><button onclick="stPick('${p.id}')">📷</button><button onclick="stDel('${p.id}',this)">Quitar</button></div></div>`).join('');
 }
 async function stAdd(){
   const name=$('stName').value.trim(),price=Number($('stPrice').value),qty=parseInt($('stCount').value,10);
   if(!stList||!name||!(price>0)||!(qty>0)){$('stInfo').textContent='Escribe nombre, precio y cantidad';return}
-  if(await stSave([{name,price,qty,detail:$('stDetail').value.trim()},...stList]))['stName','stPrice','stCount','stDetail'].forEach(id=>$(id).value='');
+  try{
+    const photos=await stPhotos([...$('stPhoto').files]);
+    const p={id:stNewId(),name,price,qty,detail:$('stDetail').value.trim(),cat:$('stCat').value,cond:$('stCond').value,photos};
+    if(await stPut(p))['stName','stPrice','stCount','stDetail','stPhoto'].forEach(id=>$(id).value='');
+  }catch(e){$('stInfo').textContent=e.message.startsWith('Máximo')?e.message:'No se pudo leer la foto. Prueba con una imagen JPG o PNG.'}
 }
-function stQty(i,d){stSave(stList.map((p,n)=>n===i?{...p,qty:Math.max(0,p.qty+d)}:p))}
-function stDel(i,b){
+const stGet=id=>stList.find(p=>p.id===id);
+function stQty(id,d){const p=stGet(id);stPut({...p,qty:Math.max(0,p.qty+d)})}
+function stPick(id){
+  const i=document.createElement('input');
+  i.type='file';i.accept='image/*';i.multiple=true;
+  i.onchange=async()=>{try{await stPut({...stGet(id),photos:await stPhotos([...i.files]),photo:'',cat:stGet(id).cat||$('stCat').value,cond:stGet(id).cond||$('stCond').value})}catch(e){stErr(e)}};
+  i.click();
+}
+async function stDel(id,b){
   if(b.textContent!=='¿Seguro?'){b.textContent='¿Seguro?';return}
-  stSave(stList.filter((_,n)=>n!==i));
+  try{await window._fb.deleteDoc(stDoc(id));stList=stList.filter(p=>p.id!==id);stDraw()}catch(e){stErr(e)}
 }
 </script>
 </body>
