@@ -39,10 +39,13 @@ onAuthStateChanged(auth, async (fbUser) => {
         window._adminUser = { uid: fbUser.uid, email: fbUser.email, ...data };
         window.onAdminLogin && window.onAdminLogin();
       } else {
-        window.onAccessDenied && window.onAccessDenied();
+        const motivo = !data ? 'No existe el documento users/' + fbUser.uid
+          : 'El campo role vale: ' + JSON.stringify(data.role);
+        window.onAccessDenied && window.onAccessDenied(motivo + ' | Correo: ' + fbUser.email + ' | UID: ' + fbUser.uid);
       }
     } catch (e) {
-      window.onAccessDenied && window.onAccessDenied();
+      console.error(e);
+      window.onAccessDenied && window.onAccessDenied('Error al leer Firestore: ' + (e.code || e.message) + ' | UID: ' + fbUser.uid);
     }
   } else {
     window.onAdminLogout && window.onAdminLogout();
@@ -304,7 +307,15 @@ window.onAdminLogin=function(){
   loadAll();
 }
 
-window.onAccessDenied=function(){
+window.onAccessDenied=function(motivo){
+  let info=$('deniedInfo');
+  if(!info){
+    info=document.createElement('p');
+    info.id='deniedInfo';
+    info.style.cssText='font-size:12px;word-break:break-all;margin:0 16px 16px';
+    $('deniedWrap').insertBefore(info,$('deniedWrap').querySelector('button'));
+  }
+  info.textContent=motivo||'';
   $('loginWrap').style.display='none';
   $('app').style.display='none';
   $('deniedWrap').style.display='flex';
